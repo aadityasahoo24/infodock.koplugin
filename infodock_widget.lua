@@ -21,6 +21,7 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local lfs = require("libs/libkoreader-lfs")
 local ImageWidget = require("ui/widget/imagewidget")
+local OverlapGroup = require("ui/widget/overlapgroup")
 local Data = require("infodock_data")
 local ICS = require("infodock_ics")
 local QUOTES = require("infodock_quotes")
@@ -599,40 +600,66 @@ end
 -------------------------------------------------------------------------------
 
 function InfodockWidget:buildGallery(W, H, u, now)
-    local M = math.floor(30 * u)
-    local status_h = math.floor(48 * u)
-    local caption_h = math.floor(96 * u)
-    local img_w, img_h = W - 2 * M, H - status_h - caption_h - M
-    local art, path = self.plugin:currentArt()
+    local item = self.plugin.gallery:current()
+    local M = math.floor(28 * u)
+    local dots = {}
+    for i = 1, self.plugin.NUM_PAGES do dots[i] = (i == self.plugin.page) and "●" or "○" end
+    local clock = self:formatHM(os.date("%H:%M", now))
 
-    local picture
-    if path and lfs.attributes(path, "mode") == "file" then
-        picture = ImageWidget:new{
-            file = path, width = img_w, height = img_h, scale_factor = 0,
-            file_do_cache = true, alpha = false,
+    if not (item and lfs.attributes(item.path, "mode") == "file") then
+        local msg = self.plugin.gallery_status or _("A new picture will appear once Infodock is online.")
+        return OverlapGroup:new{
+            dimen = Geom:new{ w = W, h = H },
+            CenterContainer:new{ dimen = Geom:new{ w = W, h = H },
+                self:textbox(msg, "sans", 30 * u, math.floor(W * 0.6), nil, { alignment = "center", color = DARK }) },
+            self:buildStrip(W, math.floor(48 * u), u, clock),
         }
-    else
-        picture = self:textbox(self.plugin.art_status or "Today's painting will appear once Infodock is online.",
-            "sans", 30 * u, math.floor(img_w * 0.7), nil, { alignment = "center", color = DARK })
     end
 
-    local caption = VerticalGroup:new{ align = "center" }
-    if art then
-        table.insert(caption, self:text(art[1], "serif_italic", 40 * u, { max_width = W - 2 * M }))
-        local by = { art[2], art[3] }
-        if art[5] then table.insert(by, art[5]) end
-        table.insert(caption, self:text(table.concat(by, "  ·  "), "sans", 24 * u, { color = DARK, max_width = W - 2 * M }))
+    -- Photos fill the screen; paintings are never cropped.
+    -- (Computed here rather than with crop_to_fit, which older KOReader versions lack.)
+    local scale = 0
+    if item.cover and item.w and item.h and item.w > 0 and item.h > 0 then
+        scale = math.max(W / item.w, H / item.h)
     end
-
-    local left = self:formatHM(os.date("%H:%M", now)) .. "  ·  " .. os.date("%A ", now)
-        .. tostring(tonumber(os.date("%d", now))) .. os.date(" %B", now)
-    return VerticalGroup:new{
-        align = "left",
-        VerticalSpan:new{ width = M },
-        CenterContainer:new{ dimen = Geom:new{ w = W, h = img_h }, picture },
-        CenterContainer:new{ dimen = Geom:new{ w = W, h = caption_h }, caption },
-        self:buildStrip(W, status_h, u, left),
+    local picture = ImageWidget:new{
+        file = item.path, width = W, height = H, scale_factor = scale,
+        file_do_cache = false, alpha = false,
     }
+    local layers = OverlapGroup:new{
+        dimen = Geom:new{ w = W, h = H },
+        CenterContainer:new{ dimen = Geom:new{ w = W, h = H }, picture },
+    }
+    if self.plugin.hide_caption then return layers end
+
+    -- The note in the corner.
+    local cw = math.min(math.floor(W * 0.42), math.floor(620 * u))
+    local inner = cw - 2 * math.floor(18 * u)
+    local note = VerticalGroup:new{ align = "left" }
+    table.insert(note, self:textbox(item.title or "", "serif_bold", 32 * u, inner, 2))
+    if item.subtitle then
+        table.insert(note, VerticalSpan:new{ width = math.floor(2 * u) })
+        table.insert(note, self:textbox(item.subtitle, "sans", 21 * u, inner, 2, { color = DARK }))
+    end
+    if item.fact then
+        table.insert(note, VerticalSpan:new{ width = math.floor(10 * u) })
+        table.insert(note, self:textbox(item.fact, "serif_italic", 23 * u, inner, 5))
+    end
+    table.insert(note, VerticalSpan:new{ width = math.floor(10 * u) })
+    local foot = { clock }
+    if item.credit then table.insert(foot, 1, item.credit) end
+    table.insert(foot, table.concat(dots, " "))
+    table.insert(note, self:textbox(table.concat(foot, "  ·  "), "sans", 17 * u, inner, 2, { color = DARK }))
+
+    local note_box = FrameContainer:new{
+        background = WHITE, bordersize = math.max(1, math.floor(2 * u)), color = BLACK,
+        radius = math.floor(10 * u), padding = math.floor(18 * u), padding_top = math.floor(14 * u),
+        width = cw,
+        note,
+    }
+    note_box.overlap_offset = { M, H - note_box:getSize().h - M }
+    table.insert(layers, note_box)
+    return layers
 end
 
 -------------------------------------------------------------------------------
@@ -769,7 +796,15 @@ function InfodockWidget:onTap()
     self.plugin:showMenu()
     return true
 end
-InfodockWidget.onHold = InfodockWidget.onTap
+-- On the gallery, hold hides or shows the note; elsewhere it opens the menu.
+function InfodockWidget:onHold()
+    if self.plugin.page == 2 then
+        self.plugin.hide_caption = not self.plugin.hide_caption
+        self:refresh("full")
+        return true
+    end
+    return self:onTap()
+end
 InfodockWidget.onMenu = InfodockWidget.onTap
 
 function InfodockWidget:onClose()

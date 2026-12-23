@@ -10,6 +10,9 @@ local T = require("ffi/util").template
 
 local Data = {}
 
+-- Wikimedia asks automated clients to identify themselves.
+Data.USER_AGENT = "Infodock/1.1 (KOReader plugin)"
+
 local function urlencode(s)
     return (tostring(s):gsub("[^%w%-_%.~]", function(c)
         return string.format("%%%02X", string.byte(c))
@@ -25,6 +28,7 @@ function Data.httpGet(url, extra_headers, to_file)
     local sink = {}
     local headers = {
         ["Accept-Encoding"] = "identity",
+        ["User-Agent"] = Data.USER_AGENT,
         ["Accept"] = "application/json, text/calendar, */*",
     }
     for k, v in pairs(extra_headers or {}) do headers[k] = v end
@@ -114,6 +118,7 @@ local function getJSON(url)
     if not res then return nil, "bad response" end
     return res
 end
+Data.getJSON = getJSON
 
 local function num(v)
     return type(v) == "number" and v or nil
@@ -450,6 +455,7 @@ local function stripHTML(s)
     s = util.htmlEntitiesToUtf8(s)
     return (s:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))
 end
+Data.stripHTML = stripHTML
 
 local function xmlField(item, tag)
     local v = item:match("<" .. tag .. "[^>]*>(.-)</" .. tag .. ">")

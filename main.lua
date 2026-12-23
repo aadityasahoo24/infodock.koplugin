@@ -23,7 +23,7 @@ local logger = require("logger")
 local _ = require("gettext")
 local T = require("ffi/util").template
 local Data = require("infodock_data")
-local ART = require("infodock_art")
+local Gallery = require("infodock_gallery")
 local lfs = require("libs/libkoreader-lfs")
 local Screen = Device.screen
 
@@ -40,7 +40,7 @@ local DEFAULTS = {
     news_url = "https://feeds.bbci.co.uk/news/world/rss.xml",
     show_wikinews = true,
     cycle_minutes = 0,        -- 0 = stay on the chosen page
-    art_offset = 0,           -- bumped by "Next painting"
+    gallery_mix = "both",     -- or "landscapes" or "paintings"
     clock_sync = false,       -- Kindle only, needs root: set the system clock automatically
 }
 
@@ -57,6 +57,12 @@ function Infodock:init()
     self.ics_file = DataStorage:getDataDir() .. "/cache/infodock.ics"
     self.cache_dir = DataStorage:getDataDir() .. "/cache"
     self.page = self.settings:readSetting("page") or 1
+    self.gallery = Gallery:new{ dir = self.cache_dir .. "/infodock_gallery" }
+    -- Pictures from older versions (one painting a day).
+    for f in lfs.dir(self.cache_dir) do
+        if f:match("^infodock_art_%d+%.jpg$") then os.remove(self.cache_dir .. "/" .. f) end
+    end
+    self.settings:delSetting("art_offset")
     self:loadICS()
     Dispatcher:registerAction("infodock_show", {
         category = "none", event = "ShowInfodock", title = _("Infodock"), general = true,
@@ -144,6 +150,7 @@ function Infodock:showDock()
 
     keepAwake(true)
     self:checkTimezone()
+    if self.page == 2 then self.gallery:advance() end
     local InfodockWidget = require("infodock_widget")
     self.dock = InfodockWidget:new{ plugin = self }
     UIManager:show(self.dock)
@@ -151,13 +158,14 @@ function Infodock:showDock()
     self.last_full = os.time()
     self.last_page_change = os.time()
     self:scheduleClock()
+    self:scheduleGalleryRefill(5)
     -- Fetch now if the data is missing or stale, otherwise on schedule.
     local w = self.cache.weather
     local stale = not w or (os.time() - (w.fetched or 0)) > self:getSetting("refresh_minutes") * 60
         or self.cache.weather_key ~= self:weatherKey()
     local news = self.cache.news
     local news_stale = not news or (os.time() - (news.fetched or 0)) > self:getSetting("refresh_minutes") * 60
-    if stale or self:onThisDayStale() or news_stale or not self:artPath(true) then
+    if stale or self:onThisDayStale() or news_stale or not self.gallery:current() then
         UIManager:nextTick(function() self:fetchAll(true) end)
     else
         self:scheduleData()
@@ -193,6 +201,8 @@ end
 
 function Infodock:changePage(delta, keep_timer)
     self.page = ((self.page - 1 + delta) % self.NUM_PAGES) + 1
+    -- A new picture every time the gallery comes up.
+    if self.page == 2 then self.gallery:advance() end
     self.settings:saveSetting("page", self.page)
     if not keep_timer then self.last_page_change = os.time() end
     if self.dock then
@@ -200,7 +210,8 @@ function Infodock:changePage(delta, keep_timer)
         self.dock:refresh("full")
     end
     -- Fetch what the new page needs if we don't have it yet.
-    if (self.page == 2 and not self:artPath(true)) or (self.page == 3 and not self.cache.news) then
+    if self.page == 2 then self:scheduleGalleryRefill(1) end
+    if self.page == 3 and not self.cache.news then
         UIManager:nextTick(function() self:fetchAll(false) end)
     end
 end
@@ -219,42 +230,62 @@ function Infodock:showBrightnessDialog()
     end
 end
 
-function Infodock:artIndex()
-    local yday = os.date("*t").yday
-    return ((yday + self:getSetting("art_offset")) % #ART) + 1
+--- Screen size in landscape, which is how pictures are shown.
+function Infodock:landscapeSize()
+    local a, b = Screen:getWidth(), Screen:getHeight()
+    return math.max(a, b), math.min(a, b)
 end
 
---- Path of today's painting; with only_if_present, nil unless it is downloaded.
-function Infodock:artPath(only_if_present)
-    local path = string.format("%s/infodock_art_%d.jpg", self.cache_dir, self:artIndex())
-    if only_if_present and lfs.attributes(path, "mode") ~= "file" then return nil end
-    return path
-end
-
-function Infodock:currentArt()
-    return ART[self:artIndex()], self:artPath(true)
-end
-
-function Infodock:fetchArtIfNeeded()
-    if self:artPath(true) then return true end
-    lfs.mkdir(self.cache_dir)
-    local path = self:artPath()
-    local art = ART[self:artIndex()]
-    local w = math.max(Screen:getWidth(), Screen:getHeight())
-    local h = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.86)
-    local ok, err = Data.fetchArt(art[4], path, w, h)
-    if not ok then
-        self.art_status = "Couldn't download today's painting (" .. tostring(err) .. ")."
-        return false, err
+--- Download one picture for the queue. Returns true if one was added.
+function Infodock:refillGallery()
+    if not self.gallery:wantsMore() then return false end
+    local w, h = self:landscapeSize()
+    local item, err = self.gallery:fetchOne(self:getSetting("gallery_mix"), w, h)
+    if not item then
+        self.gallery_status = T(_("Couldn't download a picture (%1)."), tostring(err))
+        logger.warn("Infodock: picture:", err)
+        return false
     end
-    self.art_status = nil
-    -- Keep only today's picture.
-    for f in lfs.dir(self.cache_dir) do
-        if f:match("^infodock_art_%d+%.jpg$") and self.cache_dir .. "/" .. f ~= path then
-            os.remove(self.cache_dir .. "/" .. f)
-        end
+    self.gallery_status = nil
+    -- Nothing on show yet: show this one straight away.
+    if not self.gallery:current() then
+        self.gallery:advance()
+        if self.dock and self.page == 2 then self.dock:refresh("full") end
     end
     return true
+end
+
+--- Top the queue up in the background, one picture at a time, only when online.
+function Infodock:scheduleGalleryRefill(delay)
+    if self.gallery_task then UIManager:unschedule(self.gallery_task) end
+    self.gallery_task = self.gallery_task or function()
+        if not self.dock or not NetworkMgr:isOnline() or self.updating then return end
+        if self:refillGallery() and self.gallery:wantsMore() then
+            UIManager:scheduleIn(30, self.gallery_task)
+        end
+    end
+    UIManager:scheduleIn(delay or 1, self.gallery_task)
+end
+
+function Infodock:nextPicture()
+    self.page = 2
+    self.settings:saveSetting("page", self.page)
+    self.last_page_change = os.time()
+    if self.gallery:advance() then
+        if self.dock then self.dock:refresh("full") end
+        self:scheduleGalleryRefill(1)
+    else
+        -- Queue empty: fetch one now (asks to turn Wi-Fi on if needed).
+        if self.dock then self.dock:refresh("full") end
+        NetworkMgr:runWhenOnline(function()
+            if not self.dock then return end
+            self.gallery:advance()
+            self:refillGallery()
+            self.gallery:advance()
+            if self.dock then self.dock:refresh("full") end
+            self:scheduleGalleryRefill(10)
+        end)
+    end
 end
 
 -------------------------------------------------------------------------------
@@ -344,6 +375,7 @@ end
 function Infodock:unscheduleAll()
     if self.clock_task then UIManager:unschedule(self.clock_task) end
     if self.data_task then UIManager:unschedule(self.data_task) end
+    if self.gallery_task then UIManager:unschedule(self.gallery_task) end
 end
 
 function Infodock:scheduleClock()
@@ -443,8 +475,7 @@ function Infodock:fetchAll(interactive)
             end
         end
 
-        local ok_art, art_err = self:fetchArtIfNeeded()
-        if not ok_art then table.insert(errors, "painting: " .. tostring(art_err)) end
+        if self.gallery:wantsMore() then self:refillGallery() end
 
         local news = { fetched = os.time() }
         local news_url = self:getSetting("news_url")
@@ -513,12 +544,16 @@ function Infodock:showMenu()
             {{ text = "Calendar link (ICS)" .. (self:getSetting("ics_url") ~= "" and " ✓" or ""),
                callback = close_then(function() self:askICS() end) }},
             {
-                { text = _("Brightness…"), callback = close_then(function() self:showBrightnessDialog() end) },
-                { text = _("Next painting"), callback = close_then(function()
-                      self:setSetting("art_offset", self:getSetting("art_offset") + 1)
-                      if self.page ~= 2 then self.page = 2 end
-                      if self.dock then self.dock:refresh("full") end
-                      self:fetchAll(true)
+                { text = _("Next picture"), callback = close_then(function() self:nextPicture() end) },
+                { text = T(_("Pictures: %1"), ({ both = _("all"), landscapes = _("landscapes"), paintings = _("paintings") })[self:getSetting("gallery_mix")] or _("all")),
+                  callback = close_then(function()
+                      local order = { both = "landscapes", landscapes = "paintings", paintings = "both" }
+                      self:setSetting("gallery_mix", order[self:getSetting("gallery_mix")] or "both")
+                      -- Pictures already downloaded may be the wrong kind now.
+                      for __, it in ipairs(self.gallery.queue) do os.remove(it.path) end
+                      self.gallery.queue = {}
+                      self.gallery:save()
+                      self:nextPicture()
                   end) },
             },
             {
@@ -534,7 +569,9 @@ function Infodock:showMenu()
                 { text = T(_("Cycle pages: %1"), self:getSetting("cycle_minutes") > 0 and T(_("%1 min"), self:getSetting("cycle_minutes")) or _("off")),
                   callback = close_then(function() self:askCycle() end) },
             },
-            {{ text = _("Sync clock now"), callback = close_then(function()
+            {
+              { text = _("Brightness…"), callback = close_then(function() self:showBrightnessDialog() end) },
+              { text = _("Sync clock now"), callback = close_then(function()
                   NetworkMgr:runWhenOnline(function()
                       self:fetchAll(false)
                       local msg = self:syncClock(true) or _("Clock checked.")
@@ -542,7 +579,8 @@ function Infodock:showMenu()
                           .. (self.clock_warning and ("\n" .. self.clock_warning) or ""), timeout = 6 })
                       if self.dock then self.dock:refresh("full") end
                   end)
-              end) }},
+              end) },
+            },
             {
                 { text = self:getSetting("units") == "fahrenheit" and _("Units: °F") or _("Units: °C"),
                   callback = close_then(function()

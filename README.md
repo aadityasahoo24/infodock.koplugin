@@ -3,7 +3,7 @@
 A landscape dashboard plugin for [KOReader](https://github.com/koreader/koreader). It turns an idle e-reader into a wall or desk display with three pages:
 
 1. **Dashboard:** a large clock and the date, current weather with the next hours and days, upcoming calendar events and countdowns, "On this day" from Wikipedia, and a sun-and-moon arc. By day the sun travels from sunrise to sunset; at night the moon, in its current phase, travels from sunset to the next sunrise.
-2. **Gallery:** a famous public-domain painting each day, scaled to the screen, with its title, artist and museum.
+2. **Gallery:** a new picture every time the page comes up: award-winning landscape photos and famous paintings, full screen. A small note gives the place or painting, the artist or photographer, and a fact from Wikipedia. Hold the screen to hide the note.
 3. **News:** headlines from any RSS or Atom feed, next to Wikipedia's "In the news".
 
 ![Dashboard](screenshots/page1.png)
@@ -22,6 +22,12 @@ Open it from **Tools → Infodock**, or assign "Infodock" to a gesture under **S
 - **Tap** to open the menu: set your location, a calendar link, countdowns, the news feed, units, page cycling, how often to update, and more.
 
 The screen stays awake while Infodock is open and the device does not suspend, so leave it plugged in. A full e-ink refresh runs every 15 minutes to clear ghosting.
+
+### Gallery
+
+Pictures are Wikimedia Commons "featured pictures" (landscapes, mountains, lakes, waterfalls, beaches, forests, sunsets and coasts, plus featured paintings) and a hand-picked list of famous paintings. Photos fill the screen; paintings are never cropped. Choose landscapes, paintings or both with **Pictures** in the menu, and skip ahead with **Next picture**.
+
+Two pictures are downloaded ahead of time, so a new one shows instantly. Picture lists are cached for a month and downloads are spaced out, to stay well within Wikimedia's limits; if Wikimedia asks Infodock to slow down, it waits 15 minutes.
 
 ### Calendar
 
@@ -49,7 +55,8 @@ No accounts or API keys are needed.
 
 - Weather and place search: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0, free for non-commercial use)
 - "On this day" and "In the news": [Wikipedia](https://www.wikipedia.org/) (CC BY-SA 4.0)
-- Paintings: [Wikimedia Commons](https://commons.wikimedia.org/), all public domain
+- Pictures: [Wikimedia Commons](https://commons.wikimedia.org/) featured pictures. Paintings are public domain; photos are under free licenses (mostly CC BY-SA), and each one shows its photographer and license.
+- Picture facts: [Wikipedia](https://www.wikipedia.org/) (CC BY-SA 4.0)
 - Default news feed: [BBC News – World](https://www.bbc.co.uk/news/world) RSS, for personal use under the BBC's feed terms. Change it in the menu to any feed you like.
 - Weather and moon icons: [Weather Icons](https://erikflowers.github.io/weather-icons/) by Erik Flowers, through the Nerd Fonts symbols font that ships with KOReader
 
