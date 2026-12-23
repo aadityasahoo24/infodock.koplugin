@@ -11,7 +11,7 @@ local T = require("ffi/util").template
 local Data = {}
 
 -- Wikimedia asks automated clients to identify themselves.
-Data.USER_AGENT = "Infodock/1.1 (KOReader plugin)"
+Data.USER_AGENT = "Infodock/1.1 (KOReader plugin; https://github.com/aadityasahoo24/infodock.koplugin)"
 
 local function urlencode(s)
     return (tostring(s):gsub("[^%w%-_%.~]", function(c)
